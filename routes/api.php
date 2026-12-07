@@ -139,6 +139,12 @@ Route::middleware('auth:sanctum')->group(function () {
             'subirImagen'
         ]);
 
+        // Fotografía única de Nosotros: eliminación independiente.
+        Route::delete('/web/contenido/nosotros/imagen', [
+            ContenidoWebController::class,
+            'eliminarImagenUnica'
+        ]);
+
         // Guardado conjunto del carrusel de Instalaciones y sus descripciones.
         Route::post('/web/contenido/instalaciones/guardar', [
             ContenidoWebController::class,
@@ -185,22 +191,6 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::delete('/web/contenido/hero/imagenes', [
             ContenidoWebController::class,
             'eliminarTodasImagenesHero'
-        ]);
-
-        // Carrusel independiente de Nosotros: hasta cuatro fotografías.
-        Route::post('/web/contenido/nosotros/imagenes', [
-            ContenidoWebController::class,
-            'agregarImagenesNosotros'
-        ]);
-
-        Route::put('/web/contenido/nosotros/imagenes/{id}', [
-            ContenidoWebController::class,
-            'reemplazarImagenNosotros'
-        ]);
-
-        Route::delete('/web/contenido/nosotros/imagenes/{id}', [
-            ContenidoWebController::class,
-            'eliminarImagenNosotros'
         ]);
 
     });
