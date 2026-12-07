@@ -10,8 +10,26 @@ use Illuminate\Support\Facades\Storage;
 
 class ContenidoWebController extends Controller
 {
-    /** Consultar contenido público y las imágenes del carrusel Hero. */
+    /**
+     * Consulta pública: devuelve únicamente los apartados activos.
+     * Los registros y sus imágenes se conservan en la base de datos.
+     */
     public function index()
+    {
+        $contenidos = ContenidoWeb::with('imagenes')
+            ->where('visible', true)
+            ->orderBy('orden')
+            ->orderBy('id_contenido')
+            ->get();
+
+        return response()->json($contenidos, 200);
+    }
+
+    /**
+     * Consulta administrativa: devuelve todos los apartados,
+     * incluidos los que están ocultos, para permitir reactivarlos.
+     */
+    public function administrar()
     {
         $contenidos = ContenidoWeb::with('imagenes')
             ->orderBy('orden')
