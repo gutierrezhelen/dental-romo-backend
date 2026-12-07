@@ -123,6 +123,12 @@ Route::middleware('auth:sanctum')->group(function () {
             'destroy'
         ]);
 
+        // Consulta administrativa: incluye apartados visibles y ocultos.
+        Route::get('/web/contenido/admin', [
+            ContenidoWebController::class,
+            'administrar'
+        ]);
+
         Route::put('/web/contenido/{clave}', [
             ContenidoWebController::class,
             'actualizar'
