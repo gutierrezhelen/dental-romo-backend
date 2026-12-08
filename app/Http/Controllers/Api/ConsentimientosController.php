@@ -1,3 +1,4 @@
+
 <?php
 
 namespace App\Http\Controllers\Api;
@@ -8,6 +9,7 @@ use App\Models\Paciente;
 use App\Models\Tratamiento;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
+use Carbon\Carbon;
 
 class ConsentimientosController extends Controller
 {
@@ -127,6 +129,12 @@ class ConsentimientosController extends Controller
                     'nullable',
                     'string',
                     'max:5000'
+                ],
+
+                'fecha_consentimiento' => [
+                    'nullable',
+                    'date',
+                    'before_or_equal:today'
                 ]
             ]);
 
@@ -155,6 +163,12 @@ class ConsentimientosController extends Controller
                 JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES
             );
 
+            // Si se seleccionó una fecha, se utiliza esa fecha.
+            // De lo contrario, se utiliza la fecha y hora actuales.
+            $fechaConsentimiento = !empty($datos['fecha_consentimiento'])
+                ? Carbon::parse($datos['fecha_consentimiento'])->startOfDay()
+                : now();
+
             $consentimiento = Consentimiento::create([
                 'id_paciente' => $paciente->id_paciente,
                 'id_tratamiento' => $tratamiento?->id_tratamiento,
@@ -162,7 +176,7 @@ class ConsentimientosController extends Controller
                 'tipo_consentimiento' => $datos['tipo_consentimiento'],
                 'contenido' => $contenido,
                 'aceptado' => true,
-                'fecha_consentimiento' => now(),
+                'fecha_consentimiento' => $fechaConsentimiento,
                 'firma' => $datos['firma'],
                 'observaciones' => $datos['observaciones'] ?? null
             ]);
