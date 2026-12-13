@@ -45,6 +45,7 @@ class PagosController extends Controller
                 'pa.nombre as paciente_nombre',
                 'pa.apellidos as paciente_apellidos',
                 'tr.nombre_tratamiento',
+                'tr.costo_total',
                 'tp.nombre as tipo_pago',
                 'es.descripcion as estado'
             )
