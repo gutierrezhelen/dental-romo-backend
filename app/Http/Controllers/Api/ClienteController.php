@@ -6,7 +6,6 @@ use App\Http\Controllers\Controller;
 use App\Models\Acceso;
 use App\Models\Cita;
 use App\Models\Expediente;
-use App\Models\Mcd;
 use App\Models\Paciente;
 use App\Models\Usuario;
 use App\Services\SmsMasivosService;
@@ -37,6 +36,8 @@ class ClienteController extends Controller
         DB::beginTransaction();
 
         try {
+
+            // Crear los datos de acceso.
             $acceso = Acceso::create([
                 'nombre_usuario'  => $request->nombre_usuario,
                 'contrasena'      => Hash::make($request->contrasena),
@@ -44,6 +45,7 @@ class ClienteController extends Controller
                 'id_estatus'      => 1,
             ]);
 
+            // Crear el usuario relacionado con el acceso.
             Usuario::create([
                 'nombre'         => $request->nombre,
                 'apellidos'      => $request->apellidos,
@@ -55,6 +57,7 @@ class ClienteController extends Controller
                 'id_estatus'     => 1,
             ]);
 
+            // Crear el paciente.
             $paciente = Paciente::create([
                 'nombre'           => $request->nombre,
                 'apellidos'        => $request->apellidos,
@@ -67,6 +70,7 @@ class ClienteController extends Controller
                 'id_estatus'       => 1,
             ]);
 
+            // Crear el expediente inicial.
             Expediente::create([
                 'id_paciente'             => $paciente->id_paciente,
                 'fecha_apertura'          => now(),
@@ -82,11 +86,10 @@ class ClienteController extends Controller
             ], 201);
 
         } catch (\Throwable $e) {
+
             DB::rollBack();
 
-            Log::error('Error al registrar paciente.', [
-                'error' => $e->getMessage(),
-            ]);
+            report($e);
 
             return response()->json([
                 'message' => 'Error al guardar el paciente.',
@@ -96,6 +99,9 @@ class ClienteController extends Controller
 
     /**
      * Obtener el paciente relacionado con el usuario autenticado.
+     *
+     * Primero busca por correo.
+     * Si no encuentra coincidencia, intenta por teléfono.
      */
     private function obtenerPaciente($acceso)
     {
@@ -103,6 +109,7 @@ class ClienteController extends Controller
             return null;
         }
 
+        // Obtener el usuario relacionado con el acceso.
         $usuario = Usuario::where(
             'id_acceso',
             $acceso->id_acceso
@@ -115,7 +122,9 @@ class ClienteController extends Controller
         $correo = trim((string) $usuario->correo);
         $telefono = trim((string) $usuario->telefono);
 
+        // Buscar primero por correo.
         if ($correo !== '') {
+
             $paciente = Paciente::whereRaw(
                 'LOWER(TRIM(correo)) = LOWER(?)',
                 [$correo]
@@ -126,7 +135,9 @@ class ClienteController extends Controller
             }
         }
 
+        // Si no se encontró, buscar por teléfono.
         if ($telefono !== '') {
+
             $paciente = Paciente::where(
                 'telefono',
                 $telefono
@@ -141,7 +152,8 @@ class ClienteController extends Controller
     }
 
     /**
-     * Registrar notificación interna de una nueva cita.
+     * Registrar automáticamente una notificación
+     * cuando un paciente solicita una cita.
      */
     private function registrarNotificacionCita(
         Cita $cita,
@@ -149,6 +161,7 @@ class ClienteController extends Controller
         string $motivo
     ) {
         try {
+
             $nombrePaciente = trim(
                 $paciente->nombre . ' ' . $paciente->apellidos
             );
@@ -171,10 +184,14 @@ class ClienteController extends Controller
 
                 'id_estatus' => 1,
 
+                // No es un registro de envío SMS.
                 'destinatario_sms' => null,
             ]);
 
         } catch (\Throwable $e) {
+
+            // Si falla la notificación,
+            // no se interrumpe el registro de la cita.
             Log::error(
                 'Error al registrar notificación de nueva cita.',
                 [
@@ -192,86 +209,57 @@ class ClienteController extends Controller
      */
     public function agendarCita(Request $request)
     {
-        /*
-         * Validar los datos recibidos.
-         */
         $datos = $request->validate([
-            'fecha' => 'required|date|date_format:Y-m-d',
-            'hora'  => 'required|date_format:H:i',
+            'fecha'  => 'required|date',
+            'hora'   => 'required',
             'motivo' => 'required|string|max:255',
         ]);
 
-        /*
-         * Obtener el paciente autenticado.
-         */
+        // Obtener el paciente autenticado.
         $paciente = $this->obtenerPaciente(
             $request->user()
         );
 
         if (!$paciente) {
+
             return response()->json([
                 'message' => 'No se encontró el perfil del paciente.',
             ], 404);
         }
 
         /*
-         * Buscar un dentista activo.
+         * CORRECCIÓN DEL ERROR DE CLAVE FORÁNEA.
          *
-         * No se utiliza un identificador fijo enviado
-         * desde el frontend.
+         * Consultar directamente la tabla dentistas.
+         * Obtener el id_dentista real de un dentista activo.
+         *
+         * En la base de datos actual el identificador es 5.
          */
-        $dentista = Mcd::where('id_estatus', 1)
+        $idDentista = DB::table('dentistas')
+            ->where('id_estatus', 1)
             ->orderBy('id_dentista')
-            ->first();
+            ->value('id_dentista');
 
-        if (!$dentista) {
+        if (!$idDentista) {
+
             return response()->json([
-                'message' => 'No se encontró un dentista disponible para asignar la cita.',
+                'message' => 'No se encontró un dentista activo para asignar la cita.',
             ], 422);
         }
 
-        try {
-
-            /*
-             * Guardar la cita en la base de datos.
-             *
-             * Se realiza antes de los SMS para que
-             * un problema de mensajería no afecte
-             * el registro de la solicitud.
-             */
-            $cita = DB::transaction(function () use (
-                $paciente,
-                $dentista,
-                $datos
-            ) {
-                return Cita::create([
-                    'id_paciente' => $paciente->id_paciente,
-                    'id_dentista' => $dentista->id_dentista,
-                    'fecha'       => $datos['fecha'],
-                    'hora'        => $datos['hora'],
-                    'motivo'      => trim($datos['motivo']),
-                    'id_estatus'  => 3,
-                ]);
-            });
-
-        } catch (\Throwable $e) {
-
-            Log::error('Error al guardar una nueva cita.', [
-                'id_paciente' => $paciente->id_paciente,
-                'id_dentista' => $dentista->id_dentista,
-                'fecha'       => $datos['fecha'],
-                'hora'        => $datos['hora'],
-                'error'       => $e->getMessage(),
-            ]);
-
-            return response()->json([
-                'message' => 'No fue posible registrar la cita. Verifica los datos e inténtalo nuevamente.',
-            ], 500);
-        }
+        // Crear la cita.
+        $cita = Cita::create([
+            'id_paciente' => $paciente->id_paciente,
+            'id_dentista' => $idDentista,
+            'fecha'       => $datos['fecha'],
+            'hora'        => $datos['hora'],
+            'motivo'      => $datos['motivo'],
+            'id_estatus'  => 3,
+        ]);
 
         /*
-         * Registrar la notificación interna.
-         * Esta función maneja sus propios errores.
+         * Registrar notificación interna
+         * para que aparezca en la campanita.
          */
         $this->registrarNotificacionCita(
             $cita,
@@ -279,9 +267,7 @@ class ClienteController extends Controller
             $datos['motivo']
         );
 
-        /*
-         * Preparar los mensajes SMS.
-         */
+        // Preparar los mensajes SMS.
         $nombrePaciente = trim(
             $paciente->nombre . ' ' . $paciente->apellidos
         );
@@ -294,33 +280,17 @@ class ClienteController extends Controller
         $mensajeDoctora = "Dental Romo: Nueva solicitud de cita. Paciente: {$nombrePaciente}. Fecha: {$fechaCita}. Hora: {$horaCita}. Motivo: {$datos['motivo']}.";
 
         /*
-         * Enviar SMS sin afectar el registro de la cita.
+         * Conservar el servicio SMS existente.
+         * Notificar al paciente y a la doctora.
          */
-        try {
+        app(SmsMasivosService::class)->notificarCita(
+            $paciente->telefono,
+            $mensajePaciente,
+            $mensajeDoctora
+        );
 
-            app(SmsMasivosService::class)->notificarCita(
-                $paciente->telefono,
-                $mensajePaciente,
-                $mensajeDoctora
-            );
-
-        } catch (\Throwable $e) {
-
-            Log::error('La cita se registró, pero falló el envío de SMS.', [
-                'id_cita'     => $cita->id_cita,
-                'id_paciente' => $paciente->id_paciente,
-                'error'       => $e->getMessage(),
-            ]);
-        }
-
-        /*
-         * Cargar el estado de la cita.
-         */
         $cita->load('estatus');
 
-        /*
-         * Responder que la solicitud fue registrada.
-         */
         return response()->json([
             'message' => 'Solicitud de cita registrada correctamente.',
             'cita'    => $cita,
@@ -340,6 +310,7 @@ class ClienteController extends Controller
         )->first();
 
         if (!$usuario) {
+
             return response()->json([
                 'message' => 'Usuario no encontrado.',
             ], 404);
@@ -363,6 +334,7 @@ class ClienteController extends Controller
         );
 
         if (!$paciente) {
+
             return response()->json([
                 'paciente'         => null,
                 'citas'            => [],
@@ -383,6 +355,8 @@ class ClienteController extends Controller
             'paciente' => $paciente,
             'citas'    => $citas,
 
+            // Se conserva por compatibilidad
+            // con el frontend actual.
             'citas_pendientes' => $citas
                 ->whereIn('id_estatus', [1, 3])
                 ->values(),
@@ -399,6 +373,7 @@ class ClienteController extends Controller
         );
 
         if (!$paciente) {
+
             return response()->json([
                 'consultas_pasadas' => [],
             ], 200);
